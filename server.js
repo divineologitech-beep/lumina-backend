@@ -1,67 +1,50 @@
-require("dotenv").config();
-const express = require("express");
-const axios = require("axios");
-const cors = require("cors");
-const admin = require("firebase-admin");
+import express from "express";
+import cors from "cors";
+import OpenAI from "openai";
 
 const app = express();
+
 app.use(cors());
 app.use(express.json());
 
-// Initialize Firebase Admin
-const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
-
-admin.initializeApp({
-  credential: admin.credential.cert(serviceAccount),
+const openai = new OpenAI({
+  apiKey: process.env.OPENAI_API_KEY,
 });
 
-const db = admin.firestore();
+app.get("/", (req, res) => {
+  res.send("Lumina AI Backend Running");
+});
 
-// Paystack verification route
-app.post("/verify-payment", async (req, res) => {
-  const { reference, userId, plan } = req.body;
-
+app.post("/generate", async (req, res) => {
   try {
-    const response = await axios.get(
-      `https://api.paystack.co/transaction/verify/${reference}`,
-      {
-        headers: {
-          Authorization: `Bearer ${process.env.PAYSTACK_SECRET_KEY}`,
-        },
-      }
-    );
+    const { prompt } = req.body;
 
-    if (response.data.data.status === "success") {
-      let duration;
-
-      if (plan === "monthly") {
-        duration = 30;
-      } else if (plan === "yearly") {
-        duration = 365;
-      } else {
-        return res.status(400).json({ error: "Invalid plan" });
-      }
-
-      const expiryDate = new Date();
-      expiryDate.setDate(expiryDate.getDate() + duration);
-
-      await db.collection("users").doc(userId).set(
-        {
-          plan,
-          expiresAt: expiryDate,
-        },
-        { merge: true }
-      );
-
-      return res.json({ success: true });
-    } else {
-      return res.status(400).json({ error: "Payment not successful" });
+    if (!prompt) {
+      return res.status(400).json({ success: false, message: "No prompt provided" });
     }
+
+    const response = await openai.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [
+        { role: "system", content: "You are a cinematic AI video script writer." },
+        { role: "user", content: prompt }
+      ],
+      max_tokens: 300
+    });
+
+    res.json({
+      success: true,
+      script: response.choices[0].message.content
+    });
+
   } catch (error) {
-    return res.status(500).json({ error: "Verification failed" });
+    console.error(error);
+    res.status(500).json({ success: false, message: "Server error" });
   }
 });
 
-app.listen(process.env.PORT || 3000, () => {
-  console.log("Server running...");
+const PORT = process.env.PORT || 5000;
+
+app.listen(PORT, () => {
+  console.log(`Server running on port ${PORT}`);
 });
